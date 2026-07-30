@@ -68,8 +68,24 @@ def scrape_all(
     opts_by_id = {o.id: o for o in options}
 
     tasks: list[tuple[Verb, dict[str, Any]]] = []
+    seen_combos: set[tuple] = set()
     for verb in verbs:
         for combo in verb.combinations_index:
+            # The source API can list the same combination more than once
+            # (e.g. Ekarri has 39 Nor-Nork combos tripled). Dedupe so we
+            # don't waste requests or store duplicate rows.
+            key = (
+                verb.id,
+                combo.get("modua_id"),
+                combo.get("aldia_id"),
+                combo.get("mota_id"),
+                combo.get("nork_id"),
+                combo.get("nori_id"),
+                combo.get("nor_id"),
+            )
+            if key in seen_combos:
+                continue
+            seen_combos.add(key)
             tasks.append((verb, combo))
 
     total = len(tasks)

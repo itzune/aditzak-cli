@@ -15,7 +15,7 @@ Basque verb conjugation lookup and full-paradigm scraper for the
 
 ## Works offline by default
 
-The full paradigm is bundled in the repo (`data/paradigm.json`, 2,825 forms).
+The full paradigm is bundled in the repo (`data/paradigm.json`, 2,765 forms).
 **`conjugate`, `list`, and `search` run entirely offline** — no network
 needed. Use `--online` on `conjugate` or `list` to query the live aditzak.eus
 API instead (e.g. to check for updates).
@@ -123,8 +123,8 @@ uv run aditzak search dut
   "source": "https://aditzak.eus",
   "credit": "Garikoitz Knörren (aditzak.eus) — …",
   "verb_count": 12,
-  "combination_count": 2876,
-  "form_count": 2825,
+  "combination_count": 2794,
+  "form_count": 2765,
   "verbs": [
     {
       "id": 35, "name": "Aditz laguntzailea", "slug": "...",
