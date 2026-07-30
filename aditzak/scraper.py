@@ -140,6 +140,7 @@ def scrape_all(
                 "slug": v.slug,
                 "is_default": v.is_default,
                 "combination_count": len(v.combinations_index),
+                "combinations_index": v.combinations_index,
             }
             for v in verbs
         ],

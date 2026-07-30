@@ -1,23 +1,29 @@
 """Command-line interface for aditzak-cli.
 
+Works **offline by default** using the bundled ``data/paradigm.json``
+dataset. Use ``--online`` to query the live aditzak.eus API instead.
+
 Examples:
-  # Interactive mode (mimics the website's filtered dropdowns):
+  # Interactive mode (offline, mimics the website's filtered dropdowns):
   aditzak conjugate -i
   aditzak conjugate            # no flags ⇒ interactive
 
-  # Direct lookup (standard batua form):
+  # Direct lookup (offline):
   aditzak conjugate -v egon --mood indikatiboa --tense orain --type nor --nor ni
   aditzak conjugate -v izan --mood indikatiboa --tense orain --type nor-nork \
                        --nork nik --nor hura
 
-  # List valid values:
+  # Online mode (query the live API):
+  aditzak conjugate --online -v egon --mood indikatiboa --tense orain --type nor --nor ni
+
+  # List valid values (offline):
   aditzak list verbs
   aditzak list moods
 
-  # Scrape the full paradigm:
+  # Scrape the full paradigm (regenerates the local dataset):
   aditzak scrape
 
-  # Reverse lookup (needs a scraped dataset):
+  # Reverse lookup (offline, needs a scraped dataset):
   aditzak search dut
 """
 from __future__ import annotations
@@ -25,12 +31,12 @@ from __future__ import annotations
 import argparse
 import json
 import sys
-from pathlib import Path
 from typing import Any
 
 from .client import AditzakClient
-from .models import Group, Option, Verb
+from .models import Conjugation, Group, Option, Verb
 from .scraper import PARADIGM_PATH, scrape_all
+from .store import OfflineStore
 
 # Verbs the API lists under different names. "Aditz laguntzailea" is the
 # izan/edun auxiliary; users will naturally type "izan" or "edun".
@@ -53,6 +59,18 @@ INTERACTIVE_ORDER = ["modua", "aldia", "mota", "nork", "nori", "nor"]
 def _err(msg: str) -> None:
     print(f"error: {msg}", file=sys.stderr)
     sys.exit(2)
+
+
+def get_source(args: argparse.Namespace):
+    """Return an offline data store (default) or a live API client."""
+    if getattr(args, "online", False):
+        return AditzakClient()
+    data_path = getattr(args, "data", None)
+    try:
+        return OfflineStore(path=data_path)
+    except FileNotFoundError as e:
+        _err(str(e))
+    raise RuntimeError  # unreachable
 
 
 def resolve_verb(verbs: list[Verb], query: str) -> Verb:
@@ -108,7 +126,7 @@ def resolve_option(
     raise RuntimeError  # unreachable
 
 
-def print_conjugation(verb: Verb, conj, context: str = "") -> None:
+def print_conjugation(verb: Verb, conj: Conjugation, context: str = "") -> None:
     print()
     if context:
         print(f"  {context}")
@@ -164,8 +182,7 @@ def pick_verb_interactive(verbs: list[Verb]) -> Verb:
 
 
 def run_interactive(
-    verb: Verb, groups: list[Group], options: list[Option],
-    client: AditzakClient,
+    verb: Verb, groups: list[Group], options: list[Option], source: Any,
 ) -> None:
     chain: dict[str, int] = {}
     for slug in INTERACTIVE_ORDER:
@@ -201,7 +218,7 @@ def run_interactive(
     payload = {"aditz_id": verb.id}
     for slug, oid in chain.items():
         payload[f"{slug}_id"] = oid
-    conj = client.get_combination(**payload)
+    conj = source.get_combination(**payload)
 
     persons = []
     for slug in ("nork", "nori", "nor"):
@@ -225,9 +242,9 @@ def run_interactive(
 # ── commands ─────────────────────────────────────────────────────
 
 def cmd_conjugate(args: argparse.Namespace) -> None:
-    client = AditzakClient()
-    verbs = client.get_verbs()
-    groups, options = client.get_groups()
+    source = get_source(args)
+    verbs = source.get_verbs()
+    groups, options = source.get_groups()
 
     direct = all([args.verb, args.mood, args.tense, args.type])
     if args.interactive or not direct:
@@ -236,7 +253,7 @@ def cmd_conjugate(args: argparse.Namespace) -> None:
             if args.verb
             else pick_verb_interactive(verbs)
         )
-        run_interactive(verb, groups, options, client)
+        run_interactive(verb, groups, options, source)
         return
 
     verb = resolve_verb(verbs, args.verb)
@@ -262,7 +279,7 @@ def cmd_conjugate(args: argparse.Namespace) -> None:
     if nor is None:
         _err(f"type '{mota.name}' requires --nor (absolutive)")
 
-    conj = client.get_combination(
+    conj = source.get_combination(
         aditz_id=verb.id,
         modua_id=modua.id,
         aldia_id=aldia.id,
@@ -286,9 +303,9 @@ def cmd_conjugate(args: argparse.Namespace) -> None:
 
 
 def cmd_list(args: argparse.Namespace) -> None:
-    client = AditzakClient()
+    source = get_source(args)
     if args.what == "verbs":
-        verbs = client.get_verbs()
+        verbs = source.get_verbs()
         print(f"\n{len(verbs)} aditzak (verbs):\n")
         for v in verbs:
             flag = " (lehenetsia)" if v.is_default else ""
@@ -296,7 +313,7 @@ def cmd_list(args: argparse.Namespace) -> None:
         print()
         return
 
-    groups, options = client.get_groups()
+    groups, options = source.get_groups()
     slug_map = {
         "moods": "modua",
         "tenses": "aldia",
@@ -371,15 +388,27 @@ def build_parser() -> argparse.ArgumentParser:
         prog="aditzak",
         description=(
             "Basque verb conjugation lookup & full-paradigm scraper "
-            "(aditzak.eus)."
+            "(aditzak.eus). Offline by default."
         ),
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=__doc__,
     )
     sub = parser.add_subparsers(dest="command", required=True)
 
+    # Shared --online / --data flags for commands that can use either source.
+    source_parent = argparse.ArgumentParser(add_help=False)
+    source_parent.add_argument(
+        "--online", action="store_true",
+        help="Query the live aditzak.eus API instead of the local dataset",
+    )
+    source_parent.add_argument(
+        "--data", default=None, metavar="PATH",
+        help="Path to paradigm.json (default: data/paradigm.json)",
+    )
+
     p = sub.add_parser(
-        "conjugate", help="Look up a conjugated verb form",
+        "conjugate", parents=[source_parent],
+        help="Look up a conjugated verb form",
         description="Look up the finite verb form for a given combination.",
     )
     p.add_argument("-v", "--verb", help="Verb name (e.g. 'egon', 'izan' for the auxiliary)")
@@ -395,7 +424,10 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.set_defaults(func=cmd_conjugate)
 
-    p = sub.add_parser("list", help="List valid values for verbs, moods, etc.")
+    p = sub.add_parser(
+        "list", parents=[source_parent],
+        help="List valid values for verbs, moods, etc.",
+    )
     p.add_argument(
         "what", choices=["verbs", "moods", "tenses", "types", "persons"],
         help="What to list",
@@ -412,7 +444,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser(
         "search", help="Reverse lookup: find combinations producing a form",
-        description="Find all combinations that produce a given verb form.",
+        description="Find all combinations that produce a given verb form (offline).",
     )
     p.add_argument("form", help="Conjugated form to search (e.g. 'dut')")
     p.set_defaults(func=cmd_search)
