@@ -1,9 +1,10 @@
 # aditzak-cli
 
-Basque verb conjugation lookup and full-paradigm scraper for the
-[aditzak.eus](https://aditzak.eus) public JSON API.
+Basque verb conjugation lookup, full-paradigm scraper, and **UD-native
+feature projection** for the [aditzak.eus](https://aditzak.eus) public
+JSON API.
 
-`aditzak-cli` does two things:
+`aditzak-cli` does three things:
 
 1. **CLI lookup** — give it a verb + mood + tense + argument structure +
    person(s), and it returns the finite verb form. Exactly like the website,
@@ -12,6 +13,35 @@ Basque verb conjugation lookup and full-paradigm scraper for the
    synthetic verbs and the entire agreement paradigm (Mood × Tense ×
    Argument-structure × Person) into a single `data/paradigm.json` dataset,
    suitable for downstream use (e.g. generating synthetic GEC training data).
+3. **UD feature projection** (v3) — maps every conjugation to **Universal
+   Dependencies** verbal features (`Mood`, `Aspect`, `Person[abs/erg/dat]`,
+   `Number[…]`, `VerbForm`) with **CoNLL-U** serialization, validated against
+   UD_Basque-BDT. See [`docs/v3-design.md`](docs/v3-design.md).
+
+## UD-native output (v3)
+
+```bash
+# Show UD UPOS + feats for a conjugation:
+aditzak conjugate -v egon --mood indikatiboa --tense orain \
+    --type nor-nork --nork nik --nor hura --ud
+#   Forma  : …
+#   UPOS   : VERB
+#   Feats  : Aspect=Imp|Mood=Ind|Number[abs]=Sing|Number[erg]=Sing|Person[abs]=3|Person[erg]=1|VerbForm=Fin
+
+# CoNLL-U output:
+aditzak conjugate -v izan --mood indikatiboa --tense orain \
+    --type nor-nork --nork nik --nor hura --conllu
+#   1	dut	Aditz laguntzailea	AUX	_	Aspect=Imp|Mood=Ind|...	_	_	_	_
+
+# Reverse lookup with UD feats:
+aditzak search dut --ud
+```
+
+Key mappings (validated against UD_Basque-BDT): `Ahalera→Pot` (not Cnd —
+the conditional is `Baldintza→Cnd`); `Aldia→Aspect` (Basque has **no Tense**
+feature); Nork/Nori/Nor → layered `Person[erg/dat/abs]`+`Number[…]`;
+the *Aditz laguntzailea* auxiliary → `UPOS=AUX`. Soft-spots documented in
+`docs/v3-design.md`.
 
 ## Works offline by default
 

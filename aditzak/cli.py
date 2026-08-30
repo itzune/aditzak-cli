@@ -37,6 +37,7 @@ from .client import AditzakClient
 from .models import Conjugation, Group, Option, Verb
 from .scraper import PARADIGM_PATH, scrape_all
 from .store import OfflineStore
+from .ud import ConjugationAnalysis, analyze_combination
 
 # Verbs the API lists under different names. "Aditz laguntzailea" is the
 # izan/edun auxiliary; users will naturally type "izan" or "edun".
@@ -126,7 +127,25 @@ def resolve_option(
     raise RuntimeError  # unreachable
 
 
-def print_conjugation(verb: Verb, conj: Conjugation, context: str = "") -> None:
+def print_conjugation(
+    verb: Verb, conj: Conjugation, context: str = "",
+    analysis: ConjugationAnalysis | None = None,
+    fmt: str = "text",
+) -> None:
+    """Print a conjugation result.
+
+    fmt: "text" (default), "ud" (add UD feats), "conllu" (CoNLL-U line),
+    "json" (JSON with UD feats).
+    """
+    if fmt == "json" and analysis is not None:
+        import json as _json
+        print(_json.dumps(analysis.to_dict(), ensure_ascii=False, indent=2))
+        return
+    if fmt == "conllu" and analysis is not None:
+        print(f"# text = {analysis.form or '_'}")
+        print(f"# lemma = {analysis.lemma}  ({analysis.modua} · {analysis.aldia} · {analysis.mota})")
+        print(analysis.to_conllu())
+        return
     print()
     if context:
         print(f"  {context}")
@@ -134,6 +153,9 @@ def print_conjugation(verb: Verb, conj: Conjugation, context: str = "") -> None:
     print(f"  Forma  : {conj.forma or '—'}")
     if conj.forma_hika:
         print(f"  Hika   : {conj.forma_hika}")
+    if fmt == "ud" and analysis is not None:
+        print(f"  UPOS   : {analysis.upos}")
+        print(f"  Feats  : {analysis.feats_str}")
     print()
 
 
@@ -183,6 +205,7 @@ def pick_verb_interactive(verbs: list[Verb]) -> Verb:
 
 def run_interactive(
     verb: Verb, groups: list[Group], options: list[Option], source: Any,
+    fmt: str = "text",
 ) -> None:
     chain: dict[str, int] = {}
     for slug in INTERACTIVE_ORDER:
@@ -221,22 +244,35 @@ def run_interactive(
     conj = source.get_combination(**payload)
 
     persons = []
+    picked: dict[str, Option | None] = {}
     for slug in ("nork", "nori", "nor"):
         oid = chain.get(slug)
-        if oid:
-            o = next((o for o in options if o.id == oid), None)
-            if o:
-                persons.append(o.name)
+        o = next((o for o in options if o.id == oid), None) if oid else None
+        picked[slug] = o
+        if o:
+            persons.append(o.name)
     parts = []
     for slug in ("modua", "aldia", "mota"):
         oid = chain.get(slug)
-        if oid:
-            o = next((o for o in options if o.id == oid), None)
-            if o:
-                parts.append(o.name)
+        o = next((o for o in options if o.id == oid), None) if oid else None
+        picked[slug] = o
+        if o:
+            parts.append(o.name)
     if persons:
         parts.append(" + ".join(persons))
-    print_conjugation(verb, conj, context="  |  ".join(parts))
+
+    analysis = analyze_combination(
+        verb_name=verb.name,
+        modua=picked["modua"].name if picked.get("modua") else None,
+        aldia=picked["aldia"].name if picked.get("aldia") else None,
+        mota=picked["mota"].name if picked.get("mota") else None,
+        nork=picked["nork"].name if picked.get("nork") else None,
+        nori=picked["nori"].name if picked.get("nori") else None,
+        nor=picked["nor"].name if picked.get("nor") else None,
+        form=conj.forma, form_hika=conj.forma_hika,
+    )
+    print_conjugation(verb, conj, context="  |  ".join(parts),
+                      analysis=analysis, fmt=fmt)
 
 
 # ── commands ─────────────────────────────────────────────────────
@@ -247,13 +283,15 @@ def cmd_conjugate(args: argparse.Namespace) -> None:
     groups, options = source.get_groups()
 
     direct = all([args.verb, args.mood, args.tense, args.type])
+    fmt = ("json" if args.json else "conllu" if args.conllu
+           else "ud" if args.ud else "text")
     if args.interactive or not direct:
         verb = (
             resolve_verb(verbs, args.verb)
             if args.verb
             else pick_verb_interactive(verbs)
         )
-        run_interactive(verb, groups, options, source)
+        run_interactive(verb, groups, options, source, fmt=fmt)
         return
 
     verb = resolve_verb(verbs, args.verb)
@@ -299,7 +337,19 @@ def cmd_conjugate(args: argparse.Namespace) -> None:
         persons.append(nor.name)
     if persons:
         parts.append(" + ".join(persons))
-    print_conjugation(verb, conj, context="  |  ".join(parts))
+
+    analysis = analyze_combination(
+        verb_name=verb.name,
+        modua=modua.name, aldia=aldia.name, mota=mota.name,
+        nork=nork.name if nork else None,
+        nori=nori.name if nori else None,
+        nor=nor.name if nor else None,
+        form=conj.forma, form_hika=conj.forma_hika,
+    )
+    fmt = ("json" if args.json else "conllu" if args.conllu
+           else "ud" if args.ud else "text")
+    print_conjugation(verb, conj, context="  |  ".join(parts),
+                      analysis=analysis, fmt=fmt)
 
 
 def cmd_list(args: argparse.Namespace) -> None:
@@ -369,16 +419,30 @@ def cmd_search(args: argparse.Namespace) -> None:
         return
     where = "forma_hika" if searched_hika else "forma"
     print(f"\n{len(matches)} match(es) for '{args.form}' (in {where}):\n")
+    analyses = []
     for c in matches:
         parts = [p for p in (c["modua"], c["aldia"], c["mota"]) if p]
         persons = [p for p in (c["nork"], c["nori"], c["nor"]) if p]
         if persons:
             parts.append(" + ".join(persons))
         ctx = "  |  ".join(parts)
+        analysis = analyze_combination(
+            verb_name=c["aditz_name"],
+            modua=c.get("modua"), aldia=c.get("aldia"), mota=c.get("mota"),
+            nork=c.get("nork"), nori=c.get("nori"), nor=c.get("nor"),
+            form=c.get("forma"), form_hika=c.get("forma_hika"),
+        )
+        analyses.append(analysis)
         print(f"  {c['aditz_name']:<22} {ctx}")
         print(f"  {'':22} → {c['forma']}"
               + (f"   (hika: {c['forma_hika']})" if c.get("forma_hika") else ""))
+        if args.ud:
+            print(f"  {'':22}   upos={analysis.upos}  feats={analysis.feats_str}")
     print()
+    if args.json:
+        import json as _json
+        print(_json.dumps([a.to_dict() for a in analyses],
+                          ensure_ascii=False, indent=2))
 
 
 # ── entry point ──────────────────────────────────────────────────
@@ -422,6 +486,12 @@ def build_parser() -> argparse.ArgumentParser:
         "-i", "--interactive", action="store_true",
         help="Interactive mode with dependent dropdowns (like the website)",
     )
+    p.add_argument("--ud", action="store_true",
+                   help="Add Universal Dependencies UPOS + feats to the output")
+    p.add_argument("--conllu", action="store_true",
+                   help="Output as a CoNLL-U token line (with UD feats)")
+    p.add_argument("--json", action="store_true",
+                   help="Output as JSON (with UD feats)")
     p.set_defaults(func=cmd_conjugate)
 
     p = sub.add_parser(
@@ -447,6 +517,10 @@ def build_parser() -> argparse.ArgumentParser:
         description="Find all combinations that produce a given verb form (offline).",
     )
     p.add_argument("form", help="Conjugated form to search (e.g. 'dut')")
+    p.add_argument("--ud", action="store_true",
+                   help="Show UD UPOS + feats for each match")
+    p.add_argument("--json", action="store_true",
+                   help="Output matches as JSON (with UD feats)")
     p.set_defaults(func=cmd_search)
 
     return parser

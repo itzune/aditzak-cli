@@ -1,7 +1,7 @@
 [project]
 name = "aditzak-cli"
-version = "0.1.0"
-description = "Basque verb conjugation lookup and full-paradigm scraper (aditzak.eus)"
+version = "3.0.0"
+description = "Basque verb conjugation lookup, full-paradigm scraper, and UD-native feature projection (aditzak.eus)"
 readme = "README.md"
 requires-python = ">=3.12"
 license = { text = "MIT" }
